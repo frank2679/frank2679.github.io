@@ -6,6 +6,13 @@
     <description>Technical writing on HPC, C++, AI acceleration, and engineering.</description>
     <language>en</language>
     <item>
+      <title>DHH 的 Agent 编程工作流：Herdr + Tailscale + SSH + KVM</title>
+      <link>https://frank2679.github.io/blog/20261222-dhh-agent-workflow</link>
+      <guid isPermaLink="true">https://frank2679.github.io/blog/20261222-dhh-agent-workflow</guid>
+      <description>从 DHH 的 herdr + Tailscale + SSH + KVM 方案出发，厘清 KVM 概念、Agent 时代编程范式与完整工作流搭建。</description>
+      <pubDate>Tue, 22 Dec 2026 00:00:00 GMT</pubDate>
+    </item>
+    <item>
       <title>李录2024北大演讲精华：全球价值投资与时代困惑</title>
       <link>https://frank2679.github.io/blog/20260914-li-lu-value-investing-2024-speech</link>
       <guid isPermaLink="true">https://frank2679.github.io/blog/20260914-li-lu-value-investing-2024-speech</guid>
