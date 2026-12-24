@@ -1,0 +1,327 @@
+<!DOCTYPE html><html lang="en"> <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('site-lang');
+          var lang = saved || (navigator.language && navigator.language.startsWith('zh') ? 'zh' : 'en');
+          document.documentElement.setAttribute('data-lang', lang);
+        } catch (e) {}
+      })();
+    </script><link rel="icon" type="image/svg+xml" href="/favicon.svg"><meta name="generator" content="Astro v5.18.2"><title>从 UMD 接口使用者视角看 GPU 内存管理：MMU、TLB、页迁移与存储池化 — Frank Young</title><meta name="description" content="从 UMD 接口使用者视角，自底向上梳理 GPU 内存管理的关键概念：页表、MMU、TLB、A/D 位、UVM、页迁移、Overlay 与存储池化方案，并以 KV Cache 为例说明其落点。"><link rel="canonical" href="https://frank2679.github.io/blog/20261224-gpu-memory-management/"><link rel="alternate" type="application/rss+xml" title="Frank Young — Blog" href="/rss.xml"><!-- Open Graph --><meta property="og:type" content="website"><meta property="og:url" content="https://frank2679.github.io/blog/20261224-gpu-memory-management/"><meta property="og:title" content="从 UMD 接口使用者视角看 GPU 内存管理：MMU、TLB、页迁移与存储池化 — Frank Young"><meta property="og:description" content="从 UMD 接口使用者视角，自底向上梳理 GPU 内存管理的关键概念：页表、MMU、TLB、A/D 位、UVM、页迁移、Overlay 与存储池化方案，并以 KV Cache 为例说明其落点。"><meta property="og:image" content="https://frank2679.github.io/og.png"><!-- Twitter --><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="从 UMD 接口使用者视角看 GPU 内存管理：MMU、TLB、页迁移与存储池化 — Frank Young"><meta name="twitter:description" content="从 UMD 接口使用者视角，自底向上梳理 GPU 内存管理的关键概念：页表、MMU、TLB、A/D 位、UVM、页迁移、Overlay 与存储池化方案，并以 KV Cache 为例说明其落点。"><meta name="twitter:image" content="https://frank2679.github.io/og.png"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"><link rel="stylesheet" href="/_astro/waline.BQHHneER.css">
+<link rel="stylesheet" href="/_astro/about.BiChWLS5.css">
+<link rel="stylesheet" href="/_astro/_slug_.BwboVLHq.css"></head> <body>  <nav data-astro-cid-dmqpwcec> <div class="nav-inner" data-astro-cid-dmqpwcec> <a href="/" class="logo" data-astro-cid-dmqpwcec>Frank Young</a> <div class="nav-right" data-astro-cid-dmqpwcec> <ul id="primary-navigation" class="nav-links" data-astro-cid-dmqpwcec> <li data-astro-cid-dmqpwcec> <a href="/" class="nav-link" data-astro-cid-dmqpwcec> <span data-i18n="en" data-astro-cid-dmqpwcec>Home</span><span data-i18n="zh" data-astro-cid-dmqpwcec>首页</span> </a> </li><li data-astro-cid-dmqpwcec> <a href="/about" class="nav-link" data-astro-cid-dmqpwcec> <span data-i18n="en" data-astro-cid-dmqpwcec>About</span><span data-i18n="zh" data-astro-cid-dmqpwcec>关于</span> </a> </li><li data-astro-cid-dmqpwcec> <a href="/resume" class="nav-link" data-astro-cid-dmqpwcec> <span data-i18n="en" data-astro-cid-dmqpwcec>Resume</span><span data-i18n="zh" data-astro-cid-dmqpwcec>简历</span> </a> </li><li data-astro-cid-dmqpwcec> <a href="/projects" class="nav-link" data-astro-cid-dmqpwcec> <span data-i18n="en" data-astro-cid-dmqpwcec>Projects</span><span data-i18n="zh" data-astro-cid-dmqpwcec>项目</span> </a> </li><li data-astro-cid-dmqpwcec> <a href="/blog" class="nav-link active" data-astro-cid-dmqpwcec> <span data-i18n="en" data-astro-cid-dmqpwcec>Blog</span><span data-i18n="zh" data-astro-cid-dmqpwcec>博客</span> </a> </li> </ul> <button id="lang-toggle" class="lang-toggle" type="button" aria-label="Switch site language / 切换语言"> <span class="lang-option" data-lang-btn="en">EN</span> <span class="lang-divider">/</span> <span class="lang-option" data-lang-btn="zh">中文</span> </button> <script type="module">document.addEventListener("click",e=>{if(!e.target.closest("#lang-toggle"))return;const t=(document.documentElement.getAttribute("data-lang")||"en")==="en"?"zh":"en";document.documentElement.setAttribute("data-lang",t);try{localStorage.setItem("site-lang",t)}catch{}});</script> <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="primary-navigation" data-astro-cid-dmqpwcec> <span class="menu-toggle-label" data-astro-cid-dmqpwcec>Menu</span> <span class="menu-icon" aria-hidden="true" data-astro-cid-dmqpwcec></span> </button> </div> </div> </nav> <script type="module">const t=document.querySelector(".menu-toggle"),n=document.querySelector(".nav-links"),s=()=>{t?.setAttribute("aria-expanded","false"),n?.classList.remove("open")};t?.addEventListener("click",()=>{const e=t.getAttribute("aria-expanded")==="true";t.setAttribute("aria-expanded",String(!e)),n?.classList.toggle("open",!e)});n?.addEventListener("click",s);document.addEventListener("keydown",e=>{e.key==="Escape"&&s()});</script>  <main data-astro-cid-4sn4zg3r> <div class="layout with-toc" data-astro-cid-4sn4zg3r> <article data-astro-cid-4sn4zg3r> <header class="post-header" data-astro-cid-4sn4zg3r> <div class="post-meta" data-astro-cid-4sn4zg3r> <a href="/blog" class="back-link" data-astro-cid-4sn4zg3r> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-4sn4zg3r> <path d="m15 18-6-6 6-6" data-astro-cid-4sn4zg3r></path> </svg> <span data-i18n="en" data-astro-cid-4sn4zg3r>All posts</span><span data-i18n="zh" data-astro-cid-4sn4zg3r>全部文章</span> </a> <div class="post-stats" data-astro-cid-4sn4zg3r> <time datetime="2026-12-24T00:00:00.000Z" data-astro-cid-4sn4zg3r>December 24, 2026</time> <span class="page-views" data-waline-pageview data-server="https://waline-comment-tawny-zeta.vercel.app" data-path="/blog/20261224-gpu-memory-management/" data-astro-cid-p5os5452><span class="waline-pageview-count" data-path="/blog/20261224-gpu-memory-management/" data-astro-cid-p5os5452>–</span><span data-i18n="en" data-astro-cid-p5os5452>views</span><span data-i18n="zh" data-astro-cid-p5os5452>次阅读</span></span><script type="module">const v={"Content-Type":"application/json"},y=e=>`${e.replace(/\/?$/u,"/")}api/`,f=(e,t="")=>{if(typeof e=="object"&&e.errno)throw TypeError(`${t} failed with ${e.errno}: ${e.errmsg}`);return e},$=({serverURL:e,lang:t,paths:n,type:r,signal:l})=>fetch(`${y(e)}article?path=${encodeURIComponent(n.join(","))}&type=${encodeURIComponent(r.join(","))}&lang=${t}`,{signal:l}).then(a=>a.json()).then(a=>f(a,"Get counter").data),U=({serverURL:e,lang:t,path:n,type:r,action:l})=>fetch(`${y(e)}article?lang=${t}`,{method:"POST",headers:v,body:JSON.stringify({path:n,type:r,action:l})}).then(a=>a.json()).then(a=>f(a,"Update counter").data),w=({serverURL:e,lang:t,paths:n,signal:r})=>$({serverURL:e,lang:t,paths:n,type:["time"],signal:r}),R=e=>U({...e,type:"time",action:"inc"}),L=(e="")=>e.replace(/\/$/u,""),b=e=>/^(?:https?:)?\/\//u.test(e),u=e=>{let t=L(e);return b(t)?t:`https://${t}`},j=e=>{e.name!=="AbortError"&&console.error(e.message)},d=e=>{let{path:t}=e.dataset;return t?.length?t:null},m=(e,t)=>{t.forEach((n,r)=>{let l=e[r].time;typeof l=="number"&&(n.textContent=l.toString())})},C=({serverURL:e,path:t=window.location.pathname,selector:n=".waline-pageview-count",update:r=!0,lang:l=navigator.language})=>{let a=new AbortController,c=[...document.querySelectorAll(n)],h=i=>{let o=d(i);return o!=null&&t!==o},g=async i=>{try{let o=await w({serverURL:u(e),paths:i.map(s=>d(s)??t),lang:l,signal:a.signal});m(o,i)}catch(o){j(o)}};if(r){let i=c.filter(s=>!h(s)),o=c.filter(s=>h(s));R({serverURL:u(e),path:t,lang:l}).then(s=>{m(s,i)}),o.length>0&&g(o)}else g(c);return a.abort.bind(a)},p=document.querySelector("[data-waline-pageview]");p?.dataset.server&&p.dataset.path&&C({serverURL:p.dataset.server,path:p.dataset.path});</script> </div> </div> <h1 data-astro-cid-4sn4zg3r>从 UMD 接口使用者视角看 GPU 内存管理：MMU、TLB、页迁移与存储池化</h1> <div class="tags" data-astro-cid-4sn4zg3r> <span class="tag" data-astro-cid-4sn4zg3r>GPU</span><span class="tag" data-astro-cid-4sn4zg3r>内存管理</span><span class="tag" data-astro-cid-4sn4zg3r>MMU</span><span class="tag" data-astro-cid-4sn4zg3r>TLB</span><span class="tag" data-astro-cid-4sn4zg3r>UVM</span><span class="tag" data-astro-cid-4sn4zg3r>存储池化</span><span class="tag" data-astro-cid-4sn4zg3r>AI-generated</span> </div> </header> <details class="toc-mobile" data-astro-cid-4sn4zg3r> <summary data-astro-cid-4sn4zg3r><span data-i18n="en" data-astro-cid-4sn4zg3r>On this page</span><span data-i18n="zh" data-astro-cid-4sn4zg3r>本页目录</span></summary> <ul data-astro-cid-4sn4zg3r> <li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#概念速查表" data-astro-cid-4sn4zg3r>概念速查表</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#0-先建立一张地图软件栈里谁在哪" data-astro-cid-4sn4zg3r>0. 先建立一张地图：软件栈里谁在哪</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#1-基础设施三件套页表mmutlb" data-astro-cid-4sn4zg3r>1. 基础设施三件套：页表、MMU、TLB</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#页表page-table规则手册" data-astro-cid-4sn4zg3r>页表（Page Table）：规则手册</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#mmumemory-management-unit执法者" data-astro-cid-4sn4zg3r>MMU（Memory Management Unit）：执法者</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#tlb执法者的记事本" data-astro-cid-4sn4zg3r>TLB：执法者的记事本</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#tlbi-的粒度问题range-级-vs-dpid-级" data-astro-cid-4sn4zg3r>TLBI 的粒度问题：range 级 vs DPID 级</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#ad-位页表的一部分mmu-置位" data-astro-cid-4sn4zg3r>A/D 位：页表的一部分，MMU 置位</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#2-三个业界参照概念" data-astro-cid-4sn4zg3r>2. 三个业界参照概念</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#uvmunified-virtual-memory指针与位置解耦" data-astro-cid-4sn4zg3r>UVM（Unified Virtual Memory）：指针与位置解耦</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#page-migration地址不变的安全搬家" data-astro-cid-4sn4zg3r>Page Migration：地址不变的安全搬家</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#overlay共享底座--私有增量" data-astro-cid-4sn4zg3r>Overlay：共享底座 + 私有增量</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#3-池化方案把所有存储变成一个池" data-astro-cid-4sn4zg3r>3. 池化方案：把所有存储变成一个池</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#解决什么浪费" data-astro-cid-4sn4zg3r>解决什么浪费</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#池化后" data-astro-cid-4sn4zg3r>池化后</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#分层各档的定位" data-astro-cid-4sn4zg3r>分层各档的定位</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#边界什么不值得池化" data-astro-cid-4sn4zg3r>边界：什么不值得池化</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#落地瓶颈在硬件" data-astro-cid-4sn4zg3r>落地瓶颈在硬件</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#4-kv-cache池化方案最理想的落点" data-astro-cid-4sn4zg3r>4. KV Cache：池化方案最理想的落点</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#kv-cache-是什么" data-astro-cid-4sn4zg3r>KV Cache 是什么</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#场景走一遍请求-b-命中请求-a-前缀--被抢占--恢复" data-astro-cid-4sn4zg3r>场景走一遍（请求 B 命中请求 A 前缀 → 被抢占 → 恢复）</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#两个现实约束" data-astro-cid-4sn4zg3r>两个现实约束</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#5-总结" data-astro-cid-4sn4zg3r>5. 总结</a> </li> </ul> </details> <div class="prose" data-astro-cid-4sn4zg3r> <blockquote>
+<p>背景：听了一场公司内部技术宣讲，主题是自研 GPU/加速器的当前内存管理架构和下一代”存储池化”方案。我没有 KMD/UMD 驱动开发背景，日常只使用 UMD 接口，于是把这些底层概念从使用者视角自底向上梳理了一遍，并对照业界参照（NVIDIA UVM、Linux page migration、OverlayFS）。本文是脱敏后的学习笔记整理。</p>
+</blockquote>
+<h2 id="概念速查表">概念速查表</h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>术语</th><th>全称</th><th>一句话解释</th></tr></thead><tbody><tr><td>VA / PA</td><td>Virtual / Physical Address</td><td>虚拟地址（程序看到的）/ 物理地址（内存条上的真实位置）</td></tr><tr><td>KMD</td><td>Kernel Mode Driver</td><td>内核态驱动：管物理页、页表、DMA，本文的主角</td></tr><tr><td>UMD</td><td>User Mode Driver</td><td>用户态驱动：应用直接调用的接口层（ioctl 进内核）</td></tr><tr><td>MMU</td><td>Memory Management Unit</td><td>硬件翻译部件：按页表把 VA 译成 PA，顺带查权限</td></tr><tr><td>Page Table / PTE</td><td>页表 / 页表项</td><td>KMD 维护的”VA→PA 规则手册”；PTE 是其中一条记录</td></tr><tr><td>TLB</td><td>Translation Lookaside Buffer</td><td>MMU 内的翻译缓存，命中免查页表</td></tr><tr><td>TLBI</td><td>TLB Invalidate</td><td>TLB 失效：改完页表后作废旧缓存条目</td></tr><tr><td>DPID</td><td>Device Process ID</td><td>设备侧进程编号；一个进程的全部 TLB 条目挂在它名下</td></tr><tr><td>A/D 位</td><td>Accessed / Dirty bit</td><td>PTE 里的标志位：访问过置 A、写过置 D；MMU 置位、软件清零</td></tr><tr><td>Page Fault</td><td>缺页</td><td>访问的 VA 无映射/权限不符，MMU 上报异常，驱动介入</td></tr><tr><td>CoW</td><td>Copy-on-Write</td><td>写时复制：写入前先复制私有副本，不污染共享数据</td></tr><tr><td>UVM</td><td>Unified Virtual Memory</td><td>NVIDIA 统一虚拟内存：指针与物理位置解耦 + 按需缺页搬运</td></tr><tr><td>UVA</td><td>Unified Virtual Addressing</td><td>统一虚拟寻址：CPU 与设备用同一地址值，各自页表各自翻译</td></tr><tr><td>Page Migration</td><td>页迁移</td><td>VA 不变的前提下把页搬到另一种物理内存（多轮预拷贝热迁移）</td></tr><tr><td>Memory Tiering</td><td>存储分层</td><td>决定数据放哪层：SRAM / 本地 DRAM / 远端 / Host / NVMe</td></tr><tr><td>Overlay</td><td>覆盖层</td><td>共享只读基线 + 各自私有增量，写前分叉（源自 OverlayFS）</td></tr><tr><td>Peer Access</td><td>对等访问</td><td>设备 B 经互联直接读写设备 A 的显存</td></tr><tr><td>BO</td><td>Buffer Object</td><td>驱动里的缓冲对象：记录一段内存的大小、归属、物理页</td></tr><tr><td>NVMe</td><td>Non-Volatile Memory Express</td><td>PCIe 上的 SSD 协议；存储分层里最冷最大的容量层</td></tr><tr><td>Prefill / Decode</td><td>—</td><td>LLM 推理两阶段：并行处理输入 / 逐 token 自回归生成</td></tr><tr><td>KV Cache</td><td>—</td><td>注意力历史 K/V 向量的缓存，空间换重复计算</td></tr></tbody></table>
+<h2 id="0-先建立一张地图软件栈里谁在哪">0. 先建立一张地图：软件栈里谁在哪</h2>
+<pre class="astro-code one-dark-pro" style="background-color:#282c34;color:#abb2bf; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>应用/框架（Tensor、调度）</span></span>
+<span class="line"><span>   ↓</span></span>
+<span class="line"><span>Runtime</span></span>
+<span class="line"><span>   ↓</span></span>
+<span class="line"><span>UMD（用户态驱动，我用的接口在这里）</span></span>
+<span class="line"><span>   ↓  ioctl 系统调用</span></span>
+<span class="line"><span>KMD（内核态驱动，管物理页、页表、DMA）</span></span>
+<span class="line"><span>   ↓</span></span>
+<span class="line"><span>固件/MMU/DMA 引擎（硬件）</span></span></code></pre>
+<p>我调用的”分配显存、传数据、Peer Access”这类接口，最终都会落到 KMD 去<strong>分配物理页 + 建页表映射</strong>。理解后面所有概念，本质是理解 KMD 在帮我做（或将来帮我做）什么。</p>
+<h2 id="1-基础设施三件套页表mmutlb">1. 基础设施三件套：页表、MMU、TLB</h2>
+<h3 id="页表page-table规则手册">页表（Page Table）：规则手册</h3>
+<ul>
+<li>由 <strong>KMD 维护</strong>、存在内存里的数据结构；</li>
+<li>记录”虚拟地址（VA）→ 物理地址（PA）“的翻译规则，以<strong>页</strong>为单位（如 2 MiB），页是最小映射单位；</li>
+<li>页表项（PTE）里除物理页号外，还住着读写权限、有效位，以及 <strong>A/D 位</strong>。</li>
+</ul>
+<h3 id="mmumemory-management-unit执法者">MMU（Memory Management Unit）：执法者</h3>
+<p>硬件里专门做 VA→PA 翻译的部件。程序访问 VA，MMU 按页表翻译后访问物理内存，翻译时顺带查权限——只读页被写就拒绝并上报异常（缺页，page fault）。</p>
+<p><strong>设备 MMU 开与关</strong>：CPU 世界 MMU 常开，没有”关”这个选项（实模式只存在于开机瞬间）；现代 GPU（NVIDIA Fermi 之后）同样是页表常驻架构。而公司当前一代芯片是过渡态：MMU 可开关，且开了也只到”半程”——缺页只记录上报，不能驱动事后建映射重放（相当于 NVIDIA Pascal 之前那档）。这决定了数据必须<strong>显式预搬</strong>，做不到”访问到了再补”。</p>
+<p>NVIDIA 真正的分水岭在 Pascal（2016）：<strong>可重放缺页</strong>——访问未就绪地址，GPU 挂起这次访问、上报驱动，驱动搬数据、建映射后精确恢复原访问。UVM 的按需迁移、显存溢出都建立在这上面。</p>
+<h3 id="tlb执法者的记事本">TLB：执法者的记事本</h3>
+<p>MMU 内部的<strong>翻译缓存</strong>。页表在内存里，每次 walk 页表要多次访存，太慢；TLB 把最近翻译过的「VA 页 → PA」记下来，靠程序局部性保证大多数访问命中。</p>
+<p>关键矛盾：<strong>TLB 是页表的缓存，但 MMU 不会自己发现页表被改了</strong>。KMD 改完页表后 TLB 里可能还留着旧翻译——所以每次改映射必须配套 **TLBI（TLB Invalidate）**作废旧条目。</p>
+<h3 id="tlbi-的粒度问题range-级-vs-dpid-级">TLBI 的粒度问题：range 级 vs DPID 级</h3>
+<ul>
+<li><strong>range 级</strong>（业界标配，x86/ARM 均有）：只作废指定地址区间的条目，“精确打击”；</li>
+<li><strong>DPID 级</strong>（当前硬件仅有）：DPID 是设备进程 ID，只能把一个进程名下<strong>全部</strong> TLB 条目清空，“地毯式轰炸”。</li>
+</ul>
+<p>差别有多大：unmap 3 页，range 级失效 3 页条目；DPID 级则整个进程翻译缓存清零，之后所有访问重新 walk 页表，形成”缺 TLB 风暴”。池化方案的每个核心动作（增量切映射、写前分叉、分页回收）都是精细操作，每次都付全进程税，收益被反复吃掉——所以 range 级 TLBI 是下一代要补的能力。</p>
+<h3 id="ad-位页表的一部分mmu-置位">A/D 位：页表的一部分，MMU 置位</h3>
+<ul>
+<li><strong>存放</strong>在 PTE 里；<strong>置位</strong>由 MMU 硬件自动做：读 → 置 A（Accessed），写 → 置 A + D（Dirty）；<strong>清零</strong>只能软件主动做；</li>
+<li>用法是”清零 → 采样周期 → 读回”：A=1 说明这周期访问过（热），D=1 说明写过（脏）；CPU 世界对应物是 Linux soft-dirty；</li>
+<li><strong>为什么 D 位必须准确</strong>：一个物理页可能被多个 PTE 映射，写入者可能是 CPU、PE、DMA 引擎、Peer 设备——<strong>不是所有写入者都经过同一个 MMU</strong>。旁路 DMA 写完不置 D，软件读 D=0 就敢丢数据 → 丢数据。所以”脏页漏记可能丢失数据，冷热判断出错只损失性能”——分量完全不同。</li>
+</ul>
+<h2 id="2-三个业界参照概念">2. 三个业界参照概念</h2>
+<h3 id="uvmunified-virtual-memory指针与位置解耦">UVM（Unified Virtual Memory）：指针与位置解耦</h3>
+<p>核心一句话：<strong>指针（VA）和它背后实际放哪块物理内存，解耦</strong>。</p>
+<p>传统模式下数据换位置 = 新分配 + 拷贝 + 换指针 + 上层所有引用全改；UVM 下同一虚拟地址这一刻映射本地 DRAM、下一刻改映射指 Host 内存，对上层<strong>指针从没变过</strong>，改的只是页表翻译关系。支撑它的是按需缺页（数据惰性搬运）和访问计数器（决定搬近计算单元）。</p>
+<p>使用上是 opt-in：普通 <code>cudaMalloc</code> 仍是显式分配；选 <code>cudaMallocManaged</code> 才把内存交给 UVM 接管。</p>
+<h3 id="page-migration地址不变的安全搬家">Page Migration：地址不变的安全搬家</h3>
+<p>Linux 老机制：在 VA 不变的前提下把页面从一种物理内存搬到另一种。难点是搬的时候别人可能正在写。经典解法是<strong>多轮预拷贝热迁移</strong>（虚拟机 live migration 同款）：</p>
+<ol>
+<li><strong>全量预拷</strong>：全部页复制到目标端，同时开启脏页跟踪；</li>
+<li><strong>增量预拷</strong>：清脏位后只重拷又被写过的页，一轮比一轮少；</li>
+<li><strong>暂停切换</strong>：剩余脏页低于阈值时短暂阻止访问，补拷最后几页，原子切换页表，恢复访问。</li>
+</ol>
+<p>收益示例：共传 14 页但暂停期只需复制 1 页。前提是脏位跟踪覆盖<strong>所有写入路径</strong>（CPU、DMA、Peer）——漏记一个写入 = 丢数据。另外”TLB 失效完成不能替代在途访问排空”：失效做完了，之前已拿到旧翻译、正在路上的读写还要等它们落地。</p>
+<h3 id="overlay共享底座--私有增量">Overlay：共享底座 + 私有增量</h3>
+<p>思想来自 OverlayFS：大家共用的<strong>只读基线（Shared Base）</strong> + 各自的<strong>私有增量（Private Delta）</strong>，读写自动选层：有私有修改读私有页，没有读共享基线。</p>
+<p><strong>最关键的约束：写隔离必须发生在写入之前。</strong> 两种路线：软件预知写集合 → 提交前完成 CoW（不依赖硬件）；依赖硬件写保护 → 写到共享页触发可恢复异常、驱动介入分叉。<strong>事后扫脏位图没用</strong>——污染已经发生，撤销不回去；D=0 也不能证明两个独立来源的页内容相同。</p>
+<p>GPU 场景价值：3 张卡各跑同一模型，卡 0 存基线，卡 1/2 只读共享，真正被修改的页才各自私有化——三实例各”看到”4 页权重，实际只占 5 个物理页。</p>
+<h2 id="3-池化方案把所有存储变成一个池">3. 池化方案：把所有存储变成一个池</h2>
+<h3 id="解决什么浪费">解决什么浪费</h3>
+<p>不池化时每种存储各自为政，位置定了基本不动，产生两个典型浪费——难就难在<strong>数据仍然有效，不能直接释放</strong>（传统内存池只会复用已释放的空间）：</p>
+<ol>
+<li>两个实例加载相同模型 → 各存一份权重（重复存储）；</li>
+<li>请求被抢占后历史数据赖在本地显存不走（占着高价位置）。</li>
+</ol>
+<h3 id="池化后">池化后</h3>
+<pre class="astro-code one-dark-pro" style="background-color:#282c34;color:#abb2bf; overflow-x: auto;" tabindex="0" data-language="plaintext"><code><span class="line"><span>SRAM + 本地 DRAM + 远端显存 + Host 内存 + NVMe</span></span>
+<span class="line"><span>        ↓ 统一成一个 virtual memory 池</span></span>
+<span class="line"><span>VA 与物理位置解耦：同一指针，底层想放哪放哪、想搬就搬</span></span></code></pre>
+<p>上层（模型/算子）完全无感。驱动层四个机制各管一件事：</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>机制</th><th>管什么</th><th>类比</th></tr></thead><tbody><tr><td>Memory Overlay</td><td><strong>存几份</strong>：共享只读基线 + 写前私有分叉</td><td>git：共享 commit + 私有 commit</td></tr><tr><td>Memory Tiering</td><td><strong>放哪里</strong>：热页进 SRAM、冷页去远端/Host</td><td>冷热分层</td></tr><tr><td>Unified VA</td><td><strong>指针稳定</strong>：搬完家地址不变</td><td>携号转网</td></tr><tr><td>Page Migration</td><td><strong>怎么搬</strong>：多轮预拷贝热迁移</td><td>搬家公司不停业搬家</td></tr></tbody></table>
+<p>配合 <strong>Access Tracking</strong> 供决策证据：A 位采样（是否访问过）+ 访问计数器（访问强度，补 A 位不区分频次的局限）+ Runtime 提示（未来何时再用）+ D 位（写入证据）。</p>
+<p>一句核心口诀：<strong>搬动一份数据不改变其内容版本；写前分叉才产生新版本，即使物理存储层没有变化。</strong></p>
+<h3 id="分层各档的定位">分层各档的定位</h3>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>物理资源</th><th>适合承载</th><th>主要限制</th></tr></thead><tbody><tr><td>共享 SRAM</td><td>高频只读副本、可提前准备的热点</td><td>只用可借用空间；跨 die 访问可能慢于本地 DRAM</td></tr><tr><td>本地 DRAM</td><td>活跃工作集、持续写入</td><td>热点副本/恢复任务/计算争用容量带宽</td></tr><tr><td>远端显存</td><td>跨卡共享基线、容量后备</td><td>多卡同读可能压满源卡出口或 C2C</td></tr><tr><td>Host 内存</td><td>被抢占会话、冷前缀</td><td>锁页额度与回迁带宽限制</td></tr><tr><td>NVMe</td><td>最冷的溢出数据、换出会话快照</td><td>延迟微秒~毫秒级；但断电不丢</td></tr></tbody></table>
+<p>远端显存不是新硬件，而是<strong>同一批 DRAM 因访问者位置不同而得到的角色</strong>——靠 Peer Access 跨互联访问。注意两点：出口带宽会被争用；远端只读副本只是位置变化（Tiering 的事），不产生内容分叉（Overlay 管的）。</p>
+<h3 id="边界什么不值得池化">边界：什么不值得池化</h3>
+<p>Scratchpad、固定驻留对象、无法撤销物理引用的外部缓冲<strong>不参与自动迁移</strong>；访问顺序固定、容量充足、已精确安排流水的负载，显式分配仍更合适。迁移本身有拷贝、页表更新、TLBI 的成本——<strong>“能保留更多会话”不等于”能同时运行更多会话”</strong>。</p>
+<h3 id="落地瓶颈在硬件">落地瓶颈在硬件</h3>
+<p>软件设计已想清楚，全部押在三类硬件能力上：</p>
+<ol>
+<li><strong>A/D 清零后如何重采样</strong>；写保护和脏记录覆盖哪些访问者及页粒度（漏记 = 丢数据）；</li>
+<li><strong>端到端确认信号</strong>：什么证明新访问已被阻止、旧写可见、旧翻译失效（单组件 IDLE 不足为证）；</li>
+<li><strong>写异常可挂起恢复</strong>：能否在产生副作用前挂起、切换后精确恢复（否则不能依赖故障触发 CoW）。</li>
+</ol>
+<p>外加 range 级 TLBI 和 DMA 与写保护的冲突确认。</p>
+<h2 id="4-kv-cache池化方案最理想的落点">4. KV Cache：池化方案最理想的落点</h2>
+<h3 id="kv-cache-是什么">KV Cache 是什么</h3>
+<p>Transformer 自回归推理逐 token 生成，第 N 步注意力要”回看”全部历史的 K/V 向量。存下来复用避免 O(N²) 重算——空间换重复计算。它天然长成了池化理想形状：</p>
+<ul>
+<li><strong>前缀高度重复</strong>：多请求共享 system prompt；一个 session 多轮提问时每次全量重发历史（主流服务是无状态的：每轮请求 = 全量历史 + 新问题，上下文即状态）→ Overlay 去重的完美对象；</li>
+<li><strong>历史只读、只有尾块活跃</strong> → 冷热分明，Tiering 的素材；</li>
+<li><strong>请求被抢占后数据仍有效</strong> → 降级到远端/Host，不能丢（丢了 = 恢复时全部重算）；</li>
+<li><strong>每轮请求一次 prefill + 一段 decode</strong>，prefill 命中前缀缓存时只算增量——底层全靠 KV Cache 这同一份存储被跨轮复用。</li>
+</ul>
+<h3 id="场景走一遍请求-b-命中请求-a-前缀--被抢占--恢复">场景走一遍（请求 B 命中请求 A 前缀 → 被抢占 → 恢复）</h3>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>事件</th><th>Overlay（存几份）</th><th>Tiering（放哪里）</th></tr></thead><tbody><tr><td>命中 prefix</td><td>核对模型/前缀/位置编码一致后共享已封存页</td><td>复用已有驻留；频繁远端读才建本地只读副本</td></tr><tr><td>继续 decode</td><td>历史只读；续写未满共享尾页前<strong>写前 COW</strong> 私有化</td><td>活跃尾块钉在本地 DRAM，避免边写边搬</td></tr><tr><td>B 被抢占</td><td>A 仍引用的基线不动；B 私有修改单独保存</td><td>释放 B 的本地只读副本（免回写），私有数据降级远端/Host</td></tr><tr><td>B 恢复</td><td>复用仍有效共享版本 + 自身增量</td><td>按下次执行时间预取，就绪后再调度</td></tr></tbody></table>
+<p>全程 <strong>VA 不变</strong>——B 的注意力算子拿到的指针还是原来那些，中间的降级/回迁算子无感。</p>
+<h3 id="两个现实约束">两个现实约束</h3>
+<ol>
+<li><strong>Dense Full Attention 下页级冷热不明显</strong>：decode 每步读遍历史 KV，大量页同时 A=1。要结合共享次数和层序判断（如按层双缓冲预取），不能只看 A 位；稀疏/滑窗注意力才有天然页级冷热差；</li>
+<li><strong>框架已有 PagedAttention 时驱动增量价值有限</strong>：vLLM 类已自己做分页 KV + prefix cache。驱动池化多给的主要是<strong>跨地址空间/跨进程复用</strong>、免回写回收、恢复时少搬数据。</li>
+</ol>
+<h2 id="5-总结">5. 总结</h2>
+<p>三个概念一句话：<strong>UVM 保证”地址不变”，Migration 负责”搬家”，Overlay 负责”共享不重复”</strong>——三者合起来让软件可以自由决定数据放哪、存几份，上层代码一行不改。</p>
+<p>对照自家芯片：当前一代的翻译模式已具备（BO + 页表 + TLB + DMA 三模块，失败路径完整回滚），UVA 做到”同址异译、搬运由上层显式发起”；池化方案把 Overlay/Tiering/统一 VA/Migration 拼成统一架构；剩下的落地前提——脏位准确覆盖、缺页可恢复、写异常挂起恢复、range TLBI——全部列在硬件需求表里，留给下一代。本质上就是把 NVIDIA 2016 年那一步（可重放缺页）以及它之后的整套 UVM 生态，在自家芯片上规划出来。</p> </div> <section class="comments" aria-label="Comments" data-astro-cid-jvxsf75u><div id="waline" data-server="https://waline-comment-tawny-zeta.vercel.app" data-path="/blog/20261224-gpu-memory-management/" data-astro-cid-jvxsf75u></div></section><script type="module" src="/_astro/Comments.astro_astro_type_script_index_0_lang.7uCJowgY.js"></script> <footer class="post-footer" data-astro-cid-4sn4zg3r> <a href="/blog" class="back-link" data-astro-cid-4sn4zg3r> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-4sn4zg3r> <path d="m15 18-6-6 6-6" data-astro-cid-4sn4zg3r></path> </svg> <span data-i18n="en" data-astro-cid-4sn4zg3r>Back to all posts</span><span data-i18n="zh" data-astro-cid-4sn4zg3r>返回全部文章</span> </a> </footer> </article> <aside class="toc-sidebar" aria-label="Table of contents" data-astro-cid-4sn4zg3r> <nav data-astro-cid-4sn4zg3r> <p class="toc-title" data-astro-cid-4sn4zg3r><span data-i18n="en" data-astro-cid-4sn4zg3r>On this page</span><span data-i18n="zh" data-astro-cid-4sn4zg3r>本页目录</span></p> <ul id="toc-list" data-astro-cid-4sn4zg3r> <li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#概念速查表" data-slug="概念速查表" data-astro-cid-4sn4zg3r>概念速查表</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#0-先建立一张地图软件栈里谁在哪" data-slug="0-先建立一张地图软件栈里谁在哪" data-astro-cid-4sn4zg3r>0. 先建立一张地图：软件栈里谁在哪</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#1-基础设施三件套页表mmutlb" data-slug="1-基础设施三件套页表mmutlb" data-astro-cid-4sn4zg3r>1. 基础设施三件套：页表、MMU、TLB</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#页表page-table规则手册" data-slug="页表page-table规则手册" data-astro-cid-4sn4zg3r>页表（Page Table）：规则手册</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#mmumemory-management-unit执法者" data-slug="mmumemory-management-unit执法者" data-astro-cid-4sn4zg3r>MMU（Memory Management Unit）：执法者</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#tlb执法者的记事本" data-slug="tlb执法者的记事本" data-astro-cid-4sn4zg3r>TLB：执法者的记事本</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#tlbi-的粒度问题range-级-vs-dpid-级" data-slug="tlbi-的粒度问题range-级-vs-dpid-级" data-astro-cid-4sn4zg3r>TLBI 的粒度问题：range 级 vs DPID 级</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#ad-位页表的一部分mmu-置位" data-slug="ad-位页表的一部分mmu-置位" data-astro-cid-4sn4zg3r>A/D 位：页表的一部分，MMU 置位</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#2-三个业界参照概念" data-slug="2-三个业界参照概念" data-astro-cid-4sn4zg3r>2. 三个业界参照概念</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#uvmunified-virtual-memory指针与位置解耦" data-slug="uvmunified-virtual-memory指针与位置解耦" data-astro-cid-4sn4zg3r>UVM（Unified Virtual Memory）：指针与位置解耦</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#page-migration地址不变的安全搬家" data-slug="page-migration地址不变的安全搬家" data-astro-cid-4sn4zg3r>Page Migration：地址不变的安全搬家</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#overlay共享底座--私有增量" data-slug="overlay共享底座--私有增量" data-astro-cid-4sn4zg3r>Overlay：共享底座 + 私有增量</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#3-池化方案把所有存储变成一个池" data-slug="3-池化方案把所有存储变成一个池" data-astro-cid-4sn4zg3r>3. 池化方案：把所有存储变成一个池</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#解决什么浪费" data-slug="解决什么浪费" data-astro-cid-4sn4zg3r>解决什么浪费</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#池化后" data-slug="池化后" data-astro-cid-4sn4zg3r>池化后</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#分层各档的定位" data-slug="分层各档的定位" data-astro-cid-4sn4zg3r>分层各档的定位</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#边界什么不值得池化" data-slug="边界什么不值得池化" data-astro-cid-4sn4zg3r>边界：什么不值得池化</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#落地瓶颈在硬件" data-slug="落地瓶颈在硬件" data-astro-cid-4sn4zg3r>落地瓶颈在硬件</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#4-kv-cache池化方案最理想的落点" data-slug="4-kv-cache池化方案最理想的落点" data-astro-cid-4sn4zg3r>4. KV Cache：池化方案最理想的落点</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#kv-cache-是什么" data-slug="kv-cache-是什么" data-astro-cid-4sn4zg3r>KV Cache 是什么</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#场景走一遍请求-b-命中请求-a-前缀--被抢占--恢复" data-slug="场景走一遍请求-b-命中请求-a-前缀--被抢占--恢复" data-astro-cid-4sn4zg3r>场景走一遍（请求 B 命中请求 A 前缀 → 被抢占 → 恢复）</a> </li><li class="toc-level-3" data-astro-cid-4sn4zg3r> <a href="#两个现实约束" data-slug="两个现实约束" data-astro-cid-4sn4zg3r>两个现实约束</a> </li><li class="toc-level-2" data-astro-cid-4sn4zg3r> <a href="#5-总结" data-slug="5-总结" data-astro-cid-4sn4zg3r>5. 总结</a> </li> </ul> </nav> </aside> </div> </main> <footer data-astro-cid-sz7xmlte> <div class="footer-inner" data-astro-cid-sz7xmlte> <p class="copyright" data-astro-cid-sz7xmlte>© 2026 Frank Young</p> <div class="footer-links" data-astro-cid-sz7xmlte> <a href="https://github.com/frank2679" target="_blank" rel="noopener noreferrer" aria-label="GitHub" data-astro-cid-sz7xmlte> <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" data-astro-cid-sz7xmlte> <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" data-astro-cid-sz7xmlte></path> </svg> </a> <a href="https://www.linkedin.com/in/yang-hang-7b5631288/" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn" data-astro-cid-sz7xmlte> <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" data-astro-cid-sz7xmlte> <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 1 1 0-4.124 2.062 2.062 0 0 1 0 4.124zM7.114 20.452H3.558V9h3.556v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" data-astro-cid-sz7xmlte></path> </svg> </a> <a href="mailto:2679frank@gmail.com" aria-label="Email" data-astro-cid-sz7xmlte> <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-astro-cid-sz7xmlte> <rect width="20" height="16" x="2" y="4" rx="2" data-astro-cid-sz7xmlte></rect> <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" data-astro-cid-sz7xmlte></path> </svg> </a> </div> </div> </footer>   </body></html> <script type="module">const s=Array.from(document.querySelectorAll("#toc-list a")),l=s.map(t=>document.getElementById(t.dataset.slug??"")).filter(t=>t!==null),r=document.querySelector(".toc-mobile");r?.querySelectorAll("a").forEach(t=>t.addEventListener("click",()=>{r.open=!1}));if(l.length>0){const t=e=>{for(const o of s)o.classList.toggle("active",e!==null&&o.dataset.slug===e)},c=new IntersectionObserver(e=>{const o=e.filter(n=>n.isIntersecting).sort((n,i)=>n.boundingClientRect.top-i.boundingClientRect.top);o.length>0&&t(o[0].target.id)},{rootMargin:"-100px 0px -70% 0px",threshold:0});for(const e of l)c.observe(e)}</script> 
